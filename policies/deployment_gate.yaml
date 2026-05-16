@@ -1,0 +1,217 @@
+name: Deployment Gate Policy
+description: Automated deployment approval gates for CI/CD pipeline enforcement
+match_mode: all
+
+rules:
+
+  - id: block_low_test_coverage
+    name: Block — Test Coverage Below Threshold
+    priority: 10
+    description: Deployments must maintain at least 80% test coverage
+    tags: [quality, tests, critical]
+    conditions:
+      - field: test_coverage_pct
+        operator: "<"
+        value: 80
+    actions:
+      - type: DENY
+        reason: Test coverage is below the required 80% minimum
+        code: LOW_TEST_COVERAGE
+        blocker: true
+        suggestion: Add unit/integration tests to raise coverage above 80%
+        log_level: ERROR
+
+  - id: require_security_scan_for_cves
+    name: Require Security Scan When CVEs Present
+    priority: 15
+    description: Any dependency with known CVEs must have a passing security scan before deploy
+    tags: [security, dependencies, cve]
+    conditions:
+      - logic: AND
+        conditions:
+          - field: cve_count
+            operator: ">"
+            value: 0
+          - field: security_scan_passed
+            operator: "!="
+            value: true
+    actions:
+      - type: DENY
+        reason: Vulnerable dependencies detected and no passing security scan on record
+        code: CVE_SCAN_REQUIRED
+        blocker: true
+        suggestion: Run 'safety check' or 'trivy fs .' and remediate CVEs before deploying
+        log_level: ERROR
+
+  - id: require_prod_approvals
+    name: Require 2 Approvals for Production
+    priority: 20
+    description: Production deployments require at least two human approvals
+    tags: [approval, production, governance]
+    conditions:
+      - logic: AND
+        conditions:
+          - field: environment
+            operator: ==
+            value: production
+          - field: approval_count
+            operator: "<"
+            value: 2
+    actions:
+      - type: DENY
+        reason: Production deployments require a minimum of 2 approvals
+        code: INSUFFICIENT_APPROVALS
+        blocker: true
+        required_approvals: 2
+        log_level: WARN
+
+  - id: block_friday_prod_deploy
+    name: Block Friday After-Hours Production Deploy
+    priority: 25
+    description: Prevent production deployments on Fridays after 15:00 (no-deploy window)
+    tags: [schedule, production, ops]
+    conditions:
+      - logic: AND
+        conditions:
+          - field: environment
+            operator: ==
+            value: production
+          - field: day_of_week
+            operator: ==
+            value: Friday
+          - field: hour_of_day
+            operator: ">="
+            value: 15
+    actions:
+      - type: DENY
+        reason: Production deployments are frozen on Fridays after 3 PM
+        code: DEPLOY_FREEZE_WINDOW
+        blocker: true
+        suggestion: Schedule the deployment for Monday morning or get an emergency override
+        log_level: WARN
+
+  - id: block_any_failing_checks
+    name: Block If Any Required Checks Are Failing
+    priority: 30
+    description: All required CI checks must pass before deployment proceeds
+    tags: [ci, checks, quality]
+    conditions:
+      - field: all_checks_passed
+        operator: "!="
+        value: true
+    actions:
+      - type: DENY
+        reason: One or more required CI checks have not passed
+        code: CHECKS_FAILING
+        blocker: true
+        suggestion: Inspect the failing checks in your CI dashboard and resolve before retrying
+        log_level: ERROR
+
+  - id: require_changelog_entry
+    name: Require Changelog Entry for Production
+    priority: 35
+    description: Production releases must have a corresponding CHANGELOG entry
+    tags: [governance, documentation, production]
+    conditions:
+      - logic: AND
+        conditions:
+          - field: environment
+            operator: ==
+            value: production
+          - field: changelog_updated
+            operator: "!="
+            value: true
+    actions:
+      - type: DENY
+        reason: Production deployment requires an updated CHANGELOG entry
+        code: CHANGELOG_MISSING
+        blocker: true
+        suggestion: Update CHANGELOG.md with release notes before deploying to production
+        log_level: WARN
+
+  - id: auto_approve_staging
+    name: Auto-Approve Staging When All Checks Pass
+    priority: 50
+    description: Staging deploys are auto-approved when all quality gates are green
+    tags: [staging, auto-approve]
+    conditions:
+      - logic: AND
+        conditions:
+          - field: environment
+            operator: ==
+            value: staging
+          - field: all_checks_passed
+            operator: ==
+            value: true
+          - field: test_coverage_pct
+            operator: ">="
+            value: 80
+          - field: security_scan_passed
+            operator: ==
+            value: true
+    actions:
+      - type: ALLOW
+        reason: All quality gates passed — staging deployment auto-approved
+        code: AUTO_APPROVED_STAGING
+        notify_channel: "#deployments"
+        log_level: INFO
+
+  - id: require_manual_approval_staging
+    name: Require Manual Approval for Staging (Checks Incomplete)
+    priority: 55
+    description: Staging deployments with incomplete checks need manual sign-off
+    tags: [staging, manual-approval]
+    conditions:
+      - logic: AND
+        conditions:
+          - field: environment
+            operator: ==
+            value: staging
+          - field: all_checks_passed
+            operator: "!="
+            value: true
+    actions:
+      - type: REQUIRE_ACTION
+        reason: Not all checks have passed — manual approval required for staging
+        code: MANUAL_APPROVAL_REQUIRED
+        action_required: manual_approval
+        log_level: INFO
+
+  - id: warn_large_diff
+    name: Warn on Large Diff Size
+    priority: 60
+    description: Alert when the changeset is unusually large (risk of missed issues in review)
+    tags: [review, quality, warning]
+    conditions:
+      - field: diff_lines_changed
+        operator: ">"
+        value: 2000
+    actions:
+      - type: ESCALATE
+        reason: Large diff detected — ensure thorough code review before merging
+        code: LARGE_DIFF_WARNING
+        blocker: false
+        suggestion: Consider breaking this into smaller PRs for safer review
+        log_level: WARN
+
+  - id: warn_no_rollback_plan
+    name: Warn — No Rollback Plan for Production
+    priority: 70
+    description: Production deployments should document a rollback procedure
+    tags: [production, ops, warning]
+    conditions:
+      - logic: AND
+        conditions:
+          - field: environment
+            operator: ==
+            value: production
+          - field: rollback_plan_documented
+            operator: "!="
+            value: true
+    actions:
+      - type: ESCALATE
+        reason: No rollback plan documented for this production deployment
+        code: NO_ROLLBACK_PLAN
+        blocker: false
+        suggestion: Document rollback steps in your runbook before deploying
+        log_level: WARN

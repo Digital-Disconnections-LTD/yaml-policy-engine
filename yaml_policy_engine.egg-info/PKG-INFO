@@ -1,0 +1,170 @@
+Metadata-Version: 2.4
+Name: yaml-policy-engine
+Version: 1.0.0
+Summary: A YAML-driven policy decision table engine with rich CLI
+Author: Digital Disconnections
+License: MIT
+Classifier: Development Status :: 4 - Beta
+Classifier: License :: OSI Approved :: MIT License
+Classifier: Programming Language :: Python :: 3
+Classifier: Programming Language :: Python :: 3.9
+Classifier: Programming Language :: Python :: 3.10
+Classifier: Programming Language :: Python :: 3.11
+Classifier: Programming Language :: Python :: 3.12
+Classifier: Programming Language :: Python :: 3.13
+Classifier: Topic :: Software Development :: Libraries
+Classifier: Topic :: System :: Systems Administration
+Classifier: Intended Audience :: Developers
+Requires-Python: >=3.9
+Description-Content-Type: text/markdown
+License-File: LICENSE
+Requires-Dist: PyYAML>=6.0
+Requires-Dist: rich>=13.0
+Dynamic: license-file
+
+# Policy Decision Table Engine
+
+A cross-platform policy engine that evaluates YAML-defined decision tables
+against input facts. Designed for CI/CD gates, access control, expense routing,
+or any rule-based decision workflow.
+
+## Install
+
+```bash
+pip install -r requirements.txt
+```
+
+## Quick Start
+
+```bash
+# Evaluate a policy against JSON input
+python cli.py evaluate \
+    --policy access_control \
+    --input '{"role":"admin","mfa_verified":false,"country":"US","authenticated":true,"http_method":"POST","anomaly_score":0.1,"requests_per_minute":5,"maintenance_mode":false}'
+
+# List all available policies
+python cli.py list
+
+# Inspect all rules in a policy
+python cli.py inspect --policy deployment_gate
+
+# Run built-in test scenarios for a policy
+python cli.py test --policy expense_approval
+
+# Run ALL test scenarios
+python cli.py test --policy all
+
+# Machine-readable JSON output (any command)
+python cli.py evaluate --policy access_control --input '...' --json
+```
+
+## YAML Policy Schema
+
+```yaml
+name: My Policy
+description: Optional human-readable description
+match_mode: first   # "first" (stop at first match) or "all" (collect all matches)
+
+rules:
+  - id: unique_rule_id
+    name: Human-Readable Rule Name
+    priority: 10          # Lower = higher priority (evaluated first)
+    description: Optional description
+    tags: [tag1, tag2]    # Optional labels
+
+    conditions:
+      # Shorthand: list of conditions → implicit AND
+      - field: user.role          # Dot notation for nested fields
+        operator: ==
+        value: admin
+
+      # Explicit group with OR logic
+      - logic: OR
+        conditions:
+          - field: score
+            operator: ">"
+            value: 0.8
+          - field: flagged
+            operator: ==
+            value: true
+
+    actions:
+      - type: DENY              # DENY | ALLOW | ESCALATE | REQUIRE_ACTION
+        reason: Human-readable reason
+        code: MACHINE_CODE
+        # Any extra key-value pairs are passed through as metadata
+```
+
+### Supported Operators
+
+| Operator   | Description                                |
+|------------|--------------------------------------------|
+| `==`       | Equals                                     |
+| `!=`       | Not equals                                 |
+| `>`        | Greater than (numeric)                     |
+| `<`        | Less than (numeric)                        |
+| `>=`       | Greater than or equal (numeric)            |
+| `<=`       | Less than or equal (numeric)               |
+| `in`       | Value is in a list                         |
+| `not_in`   | Value is not in a list                     |
+| `contains` | List/string/dict contains a value          |
+| `matches`  | String matches a regex pattern             |
+
+### Condition Logic
+
+Multiple conditions within a rule are grouped. Groups are **ANDed** together.
+Within a group, conditions can be `AND` (all must pass) or `OR` (any must pass).
+
+### Match Modes
+
+- `first`: Stop at the first matching rule (ordered by priority). Good for routing.
+- `all`: Evaluate all rules and collect every match. Good for audit/compliance checks.
+
+## Included Policies
+
+| Policy              | Description                                      | Mode  |
+|---------------------|--------------------------------------------------|-------|
+| `access_control`    | Network/API access control with geo, MFA, anomaly| first |
+| `deployment_gate`   | CI/CD deployment quality and approval gates      | all   |
+| `expense_approval`  | Expense routing by amount, duplicate detection   | first |
+
+## Programmatic Usage
+
+```python
+from pathlib import Path
+from policy_engine import PolicyRegistry
+
+registry = PolicyRegistry(policies_dir=Path("policies"))
+
+result = registry.evaluate(
+    "access_control",
+    facts={
+        "role": "admin",
+        "mfa_verified": False,
+        "country": "US",
+        "authenticated": True,
+    },
+)
+
+for action in result.final_actions:
+    print(action["type"], action["code"])
+
+# Inspect the audit trail
+for rule_result in result.all_rule_results:
+    if rule_result.matched:
+        print(f"Rule matched: {rule_result.rule.name}")
+```
+
+## Project Layout
+
+```
+policy-engine/
+├── policy_engine.py     # Core engine: parsing, condition evaluation, audit trail
+├── cli.py               # Rich CLI: evaluate, list, inspect, test commands
+├── requirements.txt
+├── README.md
+└── policies/
+    ├── access_control.yaml
+    ├── deployment_gate.yaml
+    └── expense_approval.yaml
+```

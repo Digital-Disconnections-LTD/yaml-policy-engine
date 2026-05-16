@@ -1,0 +1,4 @@
+include README.md
+include LICENSE
+recursive-include policies *.yaml
+recursive-include policy_engine/policies *.yaml

@@ -1,0 +1,206 @@
+name: Expense Approval Policy
+description: Automated expense and procurement approval routing based on amount, role, and budget
+match_mode: first
+
+rules:
+
+  - id: reject_exceeds_budget
+    name: Reject — Insufficient Budget Remaining
+    priority: 5
+    description: Reject any expense that would exceed the remaining departmental budget
+    tags: [budget, finance, critical]
+    conditions:
+      - logic: AND
+        conditions:
+          - field: budget_remaining
+            operator: ">="
+            value: 0
+          - field: amount
+            operator: ">"
+            value: 0
+          - field: budget_remaining
+            operator: "<"
+            value: "{{amount}}"
+    actions:
+      - type: DENY
+        reason: Expense exceeds available budget remaining
+        code: BUDGET_EXCEEDED
+        requires_budget_exception: true
+        log_level: WARN
+
+  - id: reject_no_budget_field
+    name: Reject — Budget Remaining Is Zero or Negative
+    priority: 6
+    description: Reject when budget_remaining is zero or negative
+    tags: [budget, finance]
+    conditions:
+      - field: budget_remaining
+        operator: "<="
+        value: 0
+    actions:
+      - type: DENY
+        reason: No budget remaining in this cost center
+        code: ZERO_BUDGET
+        requires_budget_exception: true
+        log_level: WARN
+
+  - id: flag_duplicate_submission
+    name: Flag Duplicate Submission
+    priority: 10
+    description: Flag expense if a similar submission exists within the past 7 days
+    tags: [fraud, duplicate, review]
+    conditions:
+      - field: is_duplicate
+        operator: ==
+        value: true
+    actions:
+      - type: ESCALATE
+        reason: Potential duplicate expense submission detected within 7-day window
+        code: DUPLICATE_SUBMISSION
+        requires_review: true
+        notify_team: finance-ops
+        log_level: WARN
+
+  - id: flag_missing_receipt
+    name: Flag — Missing Receipt for Amounts Over $25
+    priority: 15
+    description: Expenses over $25 require a receipt to be attached
+    tags: [compliance, documentation]
+    conditions:
+      - logic: AND
+        conditions:
+          - field: amount
+            operator: ">"
+            value: 25
+          - field: receipt_attached
+            operator: "!="
+            value: true
+    actions:
+      - type: REQUIRE_ACTION
+        reason: Receipt required for expenses over $25
+        code: RECEIPT_REQUIRED
+        action_required: attach_receipt
+        log_level: INFO
+
+  - id: auto_approve_micro
+    name: Auto-Approve — Under $50
+    priority: 20
+    description: Expenses under $50 are automatically approved without manager review
+    tags: [auto-approve, low-value]
+    conditions:
+      - logic: AND
+        conditions:
+          - field: amount
+            operator: "<"
+            value: 50
+          - field: is_duplicate
+            operator: "!="
+            value: true
+          - field: receipt_attached
+            operator: ==
+            value: true
+    actions:
+      - type: ALLOW
+        reason: Small expense auto-approved — under $50 threshold
+        code: AUTO_APPROVED
+        approved_by: system
+        notify_submitter: true
+        log_level: INFO
+
+  - id: manager_approval_tier
+    name: Manager Approval — $50 to $499.99
+    priority: 30
+    description: Expenses between $50 and $500 require direct manager approval
+    tags: [approval, manager]
+    conditions:
+      - logic: AND
+        conditions:
+          - field: amount
+            operator: ">="
+            value: 50
+          - field: amount
+            operator: "<"
+            value: 500
+    actions:
+      - type: REQUIRE_ACTION
+        reason: Expense requires manager approval ($50–$499.99 tier)
+        code: MANAGER_APPROVAL_REQUIRED
+        action_required: manager_approval
+        approval_role: manager
+        sla_hours: 48
+        log_level: INFO
+
+  - id: vp_approval_tier
+    name: VP Approval — $500 to $4,999.99
+    priority: 40
+    description: Expenses between $500 and $5,000 require VP-level approval
+    tags: [approval, vp]
+    conditions:
+      - logic: AND
+        conditions:
+          - field: amount
+            operator: ">="
+            value: 500
+          - field: amount
+            operator: "<"
+            value: 5000
+    actions:
+      - type: REQUIRE_ACTION
+        reason: Expense requires VP approval ($500–$4,999.99 tier)
+        code: VP_APPROVAL_REQUIRED
+        action_required: vp_approval
+        approval_role: vp
+        sla_hours: 72
+        log_level: INFO
+
+  - id: csuite_approval_tier
+    name: C-Suite Approval — $5,000 and Above
+    priority: 50
+    description: Expenses at or above $5,000 require C-suite executive sign-off
+    tags: [approval, csuite, high-value]
+    conditions:
+      - field: amount
+        operator: ">="
+        value: 5000
+    actions:
+      - type: REQUIRE_ACTION
+        reason: High-value expense requires C-suite approval ($5,000+ tier)
+        code: CSUITE_APPROVAL_REQUIRED
+        action_required: csuite_approval
+        approval_role: csuite
+        sla_hours: 120
+        requires_business_justification: true
+        log_level: WARN
+
+  - id: flag_unusual_category
+    name: Flag — Unusual Expense Category
+    priority: 60
+    description: Expenses in unusual categories are flagged for finance review
+    tags: [compliance, review]
+    conditions:
+      - field: category
+        operator: in
+        value: [entertainment, gifts, travel_first_class, personal]
+    actions:
+      - type: ESCALATE
+        reason: Expense category requires additional review per company policy
+        code: UNUSUAL_CATEGORY
+        requires_review: true
+        notify_team: finance-ops
+        log_level: INFO
+
+  - id: flag_weekend_submission
+    name: Flag — Weekend or Holiday Submission
+    priority: 65
+    description: Expenses submitted on weekends or holidays are flagged for review
+    tags: [compliance, timing]
+    conditions:
+      - field: submitted_on_weekend
+        operator: ==
+        value: true
+    actions:
+      - type: ESCALATE
+        reason: Expense submitted outside of normal business hours — flagged for review
+        code: OFF_HOURS_SUBMISSION
+        requires_review: true
+        log_level: INFO

@@ -1,0 +1,51 @@
+import pathlib, json
+DQ = chr(34)
+SQ = chr(39)
+NL = chr(10)
+
+def q(s): return DQ + s + DQ
+def sq(s): return SQ + s + SQ
+
+L = []
+a = L.append
+
+# Module docstring
+a(DQ*3)
+a("Unit tests for cli.py - Policy Decision Table Engine CLI.")
+a("")
+a("Tests each command (list, evaluate, inspect, test) with:")
+a("  - Valid inputs and JSON output format")
+a("  - Rich formatted output (exit codes, no crash)")
+a("  - Error handling (invalid policy, missing args, bad JSON input)")
+a("  - Help text")
+a("")
+a("Strategy: invoke cli.py via subprocess so sys.argv and module-level globals")
+a("are isolated between test cases. JSON mode is used for exact output assertions.")
+a("Rich mode tests only verify exit codes and absence of tracebacks.")
+a(DQ*3)
+a("")
+a("from __future__ import annotations")
+a("import json, sys, subprocess")
+a("from pathlib import Path")
+a("import pytest")
+a("")
+a("CLI = str(Path(__file__).parent.parent / " + DQ + "cli.py" + DQ + ")")
+a("PYTHON = sys.executable")
+a("")
+a("")
+a("def run(*args):")
+a("    " + DQ*3 + "Run cli.py with given args; return CompletedProcess." + DQ*3)
+a("    return subprocess.run(")
+a("        [PYTHON, CLI] + list(args),")
+a("        capture_output=True, text=True, encoding=" + DQ + "utf-8" + DQ + ", errors=" + DQ + "replace" + DQ + ",")
+a("    )")
+a("")
+a("")
+a("def json_out(*args):")
+a("    " + DQ*3 + "Run cli.py with --json appended; parse and return the JSON." + DQ*3)
+a("    result = run(*(list(args) + [" + DQ + "--json" + DQ + "]))")
+a("    assert result.returncode == 0, (")
+a("        " + DQ + "Expected exit 0 for {} --json, got {}.\nstderr: {}\nstdout: {}" + DQ + ".format(")
+a("            args, result.returncode, result.stderr, result.stdout)")
+a("    )")
+a("    return json.loads(result.stdout)")

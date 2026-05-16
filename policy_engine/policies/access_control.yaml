@@ -1,0 +1,207 @@
+name: Access Control Policy
+description: Network and system access control rules for API gateway enforcement
+match_mode: first
+
+rules:
+
+  - id: block_blocklisted_country
+    name: Block Blocklisted Countries
+    priority: 10
+    description: Immediately deny access from sanctioned or high-risk countries
+    tags: [geo, security, critical]
+    conditions:
+      - field: country
+        operator: in
+        value: [CN, RU, KP, IR, SY, CU, VE, BY]
+    actions:
+      - type: DENY
+        reason: Access from blocklisted country
+        code: GEO_BLOCK
+        log_level: WARN
+
+  - id: block_banned_ip
+    name: Block Banned IP Address
+    priority: 15
+    description: Hard-block IP addresses on the threat intelligence blocklist
+    tags: [ip, security, critical]
+    conditions:
+      - field: ip_address
+        operator: in
+        value:
+          - "192.168.99.1"
+          - "10.0.0.66"
+          - "203.0.113.5"
+          - "198.51.100.42"
+    actions:
+      - type: DENY
+        reason: IP address is on the threat blocklist
+        code: IP_BLOCKED
+        log_level: ERROR
+
+  - id: require_mfa_admin
+    name: Require MFA for Admin Role
+    priority: 20
+    description: Admin users must authenticate with MFA before access is granted
+    tags: [mfa, admin, security]
+    conditions:
+      - logic: AND
+        conditions:
+          - field: role
+            operator: ==
+            value: admin
+          - field: mfa_verified
+            operator: "!="
+            value: true
+    actions:
+      - type: REQUIRE_ACTION
+        reason: MFA required for admin access
+        code: MFA_REQUIRED
+        action_required: complete_mfa
+        redirect_url: /auth/mfa
+        log_level: INFO
+
+  - id: require_mfa_superuser
+    name: Require MFA for Superuser Role
+    priority: 21
+    description: Superusers must also complete MFA verification
+    tags: [mfa, superuser, security]
+    conditions:
+      - logic: AND
+        conditions:
+          - field: role
+            operator: ==
+            value: superuser
+          - field: mfa_verified
+            operator: "!="
+            value: true
+    actions:
+      - type: REQUIRE_ACTION
+        reason: MFA required for superuser access
+        code: MFA_REQUIRED
+        action_required: complete_mfa
+        redirect_url: /auth/mfa
+        log_level: INFO
+
+  - id: maintenance_window_readonly
+    name: Read-Only During Maintenance Window
+    priority: 30
+    description: Restrict all operations to read-only during scheduled maintenance
+    tags: [maintenance, ops]
+    conditions:
+      - logic: AND
+        conditions:
+          - field: maintenance_mode
+            operator: ==
+            value: true
+          - field: http_method
+            operator: not_in
+            value: [GET, HEAD, OPTIONS]
+    actions:
+      - type: DENY
+        reason: System is in maintenance mode — only read operations are allowed
+        code: MAINTENANCE_READ_ONLY
+        retry_after: 3600
+        log_level: INFO
+
+  - id: rate_limit_exceeded
+    name: Rate Limit — Excessive API Calls
+    priority: 40
+    description: Throttle clients exceeding the API rate limit threshold
+    tags: [rate-limit, abuse]
+    conditions:
+      - field: requests_per_minute
+        operator: ">"
+        value: 300
+    actions:
+      - type: DENY
+        reason: API rate limit exceeded
+        code: RATE_LIMIT_EXCEEDED
+        retry_after: 60
+        log_level: WARN
+
+  - id: escalate_anomaly
+    name: Escalate High Anomaly Score
+    priority: 50
+    description: Flag requests with anomaly scores above threshold for security review
+    tags: [anomaly, siem, escalate]
+    conditions:
+      - field: anomaly_score
+        operator: ">"
+        value: 0.8
+    actions:
+      - type: ESCALATE
+        reason: Anomaly score exceeds security threshold
+        code: HIGH_ANOMALY
+        notify_team: security
+        create_incident: true
+        log_level: ERROR
+
+  - id: allow_read_only_user
+    name: Allow Read-Only Users
+    priority: 60
+    description: Users with read_only role are allowed GET requests
+    tags: [rbac, allow]
+    conditions:
+      - logic: AND
+        conditions:
+          - field: role
+            operator: ==
+            value: read_only
+          - field: http_method
+            operator: in
+            value: [GET, HEAD, OPTIONS]
+    actions:
+      - type: ALLOW
+        reason: Read-only user accessing permitted method
+        code: ALLOW_READ_ONLY
+        log_level: DEBUG
+
+  - id: deny_read_only_write
+    name: Deny Read-Only Users Write Access
+    priority: 61
+    description: Read-only users cannot perform write operations
+    tags: [rbac, deny]
+    conditions:
+      - logic: AND
+        conditions:
+          - field: role
+            operator: ==
+            value: read_only
+          - field: http_method
+            operator: not_in
+            value: [GET, HEAD, OPTIONS]
+    actions:
+      - type: DENY
+        reason: Read-only user cannot perform write operations
+        code: INSUFFICIENT_PRIVILEGES
+        log_level: WARN
+
+  - id: allow_authenticated
+    name: Allow Authenticated Users
+    priority: 100
+    description: Default allow for any authenticated user not caught by prior rules
+    tags: [default, allow]
+    conditions:
+      - field: authenticated
+        operator: ==
+        value: true
+    actions:
+      - type: ALLOW
+        reason: Authenticated user passes all policy checks
+        code: ALLOW_DEFAULT
+        log_level: DEBUG
+
+  - id: deny_unauthenticated
+    name: Deny Unauthenticated Requests
+    priority: 999
+    description: Catch-all deny for any request without valid authentication
+    tags: [default, deny]
+    conditions:
+      - field: authenticated
+        operator: "!="
+        value: true
+    actions:
+      - type: DENY
+        reason: Request is not authenticated
+        code: UNAUTHENTICATED
+        log_level: WARN

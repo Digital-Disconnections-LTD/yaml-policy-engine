@@ -1,0 +1,1782 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Policy Engine</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@300;400;500;600&family=Source+Serif+4:ital,wght@0,300;0,400;0,600;1,300;1,400&display=swap" rel="stylesheet">
+<style>
+/* ===================================================================
+   CSS Custom Properties — Warm Control Room Palette
+   =================================================================== */
+:root {
+  --bg: #0d0f12;
+  --surface: #161a21;
+  --surface-elevated: #1c2029;
+  --border: #2a2f3a;
+  --border-accent: #3d4451;
+  --text-primary: #e8e4dd;
+  --text-secondary: #8b8578;
+  --text-muted: #5a564e;
+  --amber: #d4a846;
+  --amber-glow: #d4a84620;
+  --amber-dim: #d4a84640;
+  --green: #3ecf71;
+  --red: #e84057;
+  --yellow: #e8b84a;
+  --cyan: #4ac4e8;
+  --orange: #e88a3e;
+  --font-mono: 'JetBrains Mono', monospace;
+  --font-serif: 'Source Serif 4', Georgia, serif;
+  --radius: 3px;
+}
+
+/* ===================================================================
+   Reset & Base
+   =================================================================== */
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-primary);
+  background: var(--bg);
+  min-height: 100vh;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Noise overlay */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  pointer-events: none;
+  opacity: 0.02;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  background-repeat: repeat;
+  background-size: 256px 256px;
+}
+
+a { color: var(--amber); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+button {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  cursor: pointer;
+  border: none;
+  outline: none;
+}
+
+button:focus-visible,
+a:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--amber);
+  outline-offset: 2px;
+}
+
+/* ===================================================================
+   Layout Shell
+   =================================================================== */
+.app-header {
+  position: relative;
+  border-bottom: 1px solid var(--border);
+  padding: 20px 32px 0;
+  background: var(--surface);
+}
+
+/* Faint scan-line effect on header */
+.app-header::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: repeating-linear-gradient(
+    0deg,
+    transparent,
+    transparent 2px,
+    rgba(212, 168, 70, 0.015) 2px,
+    rgba(212, 168, 70, 0.015) 4px
+  );
+}
+
+.header-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.header-title {
+  font-family: var(--font-serif);
+  font-weight: 300;
+  font-size: 20px;
+  letter-spacing: 0.08em;
+  color: var(--text-primary);
+}
+
+.header-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--amber);
+  box-shadow: 0 0 8px var(--amber-dim);
+  flex-shrink: 0;
+}
+
+.header-status {
+  font-size: 11px;
+  color: var(--text-muted);
+  letter-spacing: 0.04em;
+  margin-left: auto;
+}
+
+/* Navigation tabs */
+.nav-tabs {
+  display: flex;
+  gap: 0;
+  list-style: none;
+}
+
+.nav-tab {
+  padding: 8px 20px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  border-bottom: 2px solid transparent;
+  transition: color 150ms ease, border-color 150ms ease;
+  cursor: pointer;
+  background: none;
+  font-family: var(--font-mono);
+  position: relative;
+  z-index: 1;
+}
+
+.nav-tab:hover {
+  color: var(--text-primary);
+}
+
+.nav-tab[aria-selected="true"] {
+  color: var(--amber);
+  border-bottom-color: var(--amber);
+}
+
+/* Main content area */
+.app-main {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 32px;
+}
+
+/* View panels — tab content */
+.view-panel {
+  display: none;
+  animation: fadeIn 200ms ease;
+}
+
+.view-panel.active {
+  display: block;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes slideUp {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+/* ===================================================================
+   Dashboard View
+   =================================================================== */
+.policy-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: 16px;
+  margin-bottom: 40px;
+}
+
+.policy-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 24px;
+  cursor: pointer;
+  transition: transform 150ms ease, border-color 150ms ease;
+  position: relative;
+}
+
+.policy-card::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: transparent;
+  border-radius: var(--radius) 0 0 var(--radius);
+  transition: background 150ms ease, box-shadow 150ms ease;
+}
+
+.policy-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--border-accent);
+}
+
+.policy-card:hover::before {
+  background: var(--amber);
+  box-shadow: 0 0 12px var(--amber-glow);
+}
+
+.policy-card-name {
+  font-family: var(--font-serif);
+  font-weight: 400;
+  font-size: 17px;
+  color: var(--text-primary);
+  margin-bottom: 8px;
+}
+
+.policy-card-meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.pill {
+  display: inline-block;
+  padding: 2px 8px;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  border: 1px solid var(--border-accent);
+  border-radius: 2px;
+  color: var(--text-secondary);
+  line-height: 1.6;
+}
+
+.pill-amber {
+  border-color: var(--amber-dim);
+  color: var(--amber);
+}
+
+.policy-card-desc {
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+/* Quick Evaluate section on dashboard */
+.quick-eval {
+  border-top: 1px solid var(--border);
+  padding-top: 32px;
+}
+
+.section-title {
+  font-family: var(--font-serif);
+  font-weight: 300;
+  font-size: 16px;
+  letter-spacing: 0.06em;
+  color: var(--text-secondary);
+  margin-bottom: 16px;
+}
+
+.quick-eval-row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.quick-eval-row .styled-select {
+  flex: 1;
+  max-width: 300px;
+}
+
+/* Footer */
+.app-footer {
+  text-align: center;
+  padding: 32px;
+  font-size: 11px;
+  color: var(--text-muted);
+  letter-spacing: 0.04em;
+}
+
+/* ===================================================================
+   Evaluate View
+   =================================================================== */
+.eval-layout {
+  display: grid;
+  grid-template-columns: 1.5fr 1fr;
+  gap: 24px;
+  align-items: start;
+}
+
+@media (max-width: 900px) {
+  .eval-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.eval-left, .eval-right {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 24px;
+}
+
+/* Styled select */
+.form-group {
+  margin-bottom: 16px;
+}
+
+.form-label {
+  display: block;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+  margin-bottom: 6px;
+}
+
+.styled-select {
+  width: 100%;
+  appearance: none;
+  -webkit-appearance: none;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  padding: 8px 32px 8px 12px;
+  cursor: pointer;
+  background-image: url("data:image/svg+xml,%3Csvg width='10' height='6' viewBox='0 0 10 6' fill='none' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M1 1L5 5L9 1' stroke='%238b8578' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  transition: border-color 150ms ease;
+}
+
+.styled-select:hover,
+.styled-select:focus {
+  border-color: var(--amber);
+}
+
+/* JSON editor with line numbers */
+.json-editor-wrap {
+  position: relative;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  transition: border-color 200ms ease;
+}
+
+.json-editor-wrap:focus-within {
+  border-color: var(--amber);
+}
+
+.json-editor {
+  display: block;
+  width: 100%;
+  min-height: 260px;
+  padding: 12px 16px 12px 52px;
+  background: transparent;
+  border: none;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.6;
+  resize: vertical;
+  caret-color: var(--amber);
+  tab-size: 2;
+  outline: none;
+  white-space: pre;
+  overflow-wrap: normal;
+  overflow-x: auto;
+}
+
+.json-line-numbers {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 40px;
+  padding: 12px 0;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-muted);
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+  pointer-events: none;
+  user-select: none;
+  overflow: hidden;
+}
+
+.json-line-numbers span {
+  display: block;
+  padding-right: 8px;
+}
+
+/* Match mode toggle */
+.mode-toggle {
+  display: inline-flex;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.mode-btn {
+  padding: 6px 16px;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  background: var(--surface-elevated);
+  color: var(--text-secondary);
+  border: none;
+  transition: background 150ms ease, color 150ms ease;
+  font-family: var(--font-mono);
+}
+
+.mode-btn:not(:last-child) {
+  border-right: 1px solid var(--border);
+}
+
+.mode-btn.active {
+  background: var(--amber);
+  color: var(--bg);
+}
+
+.mode-btn:hover:not(.active) {
+  color: var(--text-primary);
+}
+
+/* Evaluate button */
+.btn-evaluate {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 28px;
+  background: var(--amber);
+  color: var(--bg);
+  font-weight: 500;
+  font-size: 13px;
+  letter-spacing: 0.06em;
+  border-radius: var(--radius);
+  transition: box-shadow 200ms ease, transform 100ms ease;
+}
+
+.btn-evaluate:hover {
+  box-shadow: 0 0 20px var(--amber-glow);
+}
+
+.btn-evaluate:active {
+  transform: scale(0.98);
+}
+
+.btn-evaluate:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+@keyframes pulseGlow {
+  0%, 100% { box-shadow: 0 0 8px var(--amber-glow); }
+  50% { box-shadow: 0 0 24px var(--amber-dim); }
+}
+
+.btn-evaluate.has-result {
+  animation: pulseGlow 2s ease infinite;
+}
+
+/* Loading dot animation */
+.loading-indicator {
+  display: none;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-top: 12px;
+}
+
+.loading-indicator.visible {
+  display: flex;
+}
+
+.loading-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--amber);
+  animation: loadPulse 1s ease infinite;
+}
+
+@keyframes loadPulse {
+  0%, 100% { opacity: 0.3; }
+  50% { opacity: 1; }
+}
+
+/* Eval controls row */
+.eval-controls {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-top: 16px;
+}
+
+/* ===================================================================
+   Result Panel
+   =================================================================== */
+.result-empty {
+  color: var(--text-muted);
+  font-size: 12px;
+  text-align: center;
+  padding: 48px 16px;
+  letter-spacing: 0.04em;
+}
+
+.result-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 4px;
+  animation: slideUp 200ms ease;
+}
+
+.result-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.result-action-type {
+  font-family: var(--font-serif);
+  font-weight: 600;
+  font-size: 22px;
+  letter-spacing: 0.04em;
+}
+
+.result-meta {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-bottom: 20px;
+  animation: slideUp 200ms ease;
+}
+
+/* Actions table */
+.result-section-title {
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+  margin-top: 20px;
+}
+
+.actions-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  animation: slideUp 200ms ease;
+}
+
+.actions-table th {
+  text-align: left;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  font-weight: 400;
+}
+
+.actions-table td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-secondary);
+  vertical-align: top;
+}
+
+.actions-table tr:last-child td {
+  border-bottom: none;
+}
+
+.action-type-badge {
+  font-weight: 500;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Audit trail */
+.audit-trail {
+  margin-top: 20px;
+  animation: slideUp 250ms ease;
+}
+
+.audit-rule {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  margin-bottom: 6px;
+  overflow: hidden;
+}
+
+.audit-rule-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  cursor: pointer;
+  transition: background 100ms ease;
+  background: var(--surface-elevated);
+  user-select: none;
+}
+
+.audit-rule-header:hover {
+  background: var(--border);
+}
+
+.audit-expand-icon {
+  font-size: 10px;
+  color: var(--text-muted);
+  transition: transform 200ms ease;
+  flex-shrink: 0;
+  width: 14px;
+  text-align: center;
+}
+
+.audit-rule.expanded .audit-expand-icon {
+  transform: rotate(90deg);
+}
+
+.audit-rule-priority {
+  font-variant-numeric: tabular-nums;
+  color: var(--amber);
+  font-weight: 500;
+  min-width: 28px;
+  font-size: 12px;
+}
+
+.audit-rule-name {
+  flex: 1;
+  font-size: 12px;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.audit-rule-status {
+  font-size: 11px;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.status-matched { color: var(--green); }
+.status-skipped { color: var(--text-muted); }
+
+.audit-rule-body {
+  max-height: 0;
+  overflow: hidden;
+  transition: max-height 250ms ease;
+}
+
+.audit-rule.expanded .audit-rule-body {
+  max-height: 2000px;
+}
+
+.audit-rule-content {
+  padding: 12px 14px 14px;
+  border-top: 1px solid var(--border);
+}
+
+.audit-group {
+  margin-bottom: 10px;
+}
+
+.audit-group-logic {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+
+.audit-condition {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 4px 0 4px 16px;
+  border-left: 2px solid var(--border);
+  font-size: 12px;
+  margin-bottom: 2px;
+}
+
+.audit-condition-icon {
+  flex-shrink: 0;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.audit-condition-icon.pass { color: var(--green); }
+.audit-condition-icon.fail { color: var(--red); }
+.audit-condition-icon.error { color: var(--amber); }
+
+.audit-condition-text {
+  color: var(--text-secondary);
+  word-break: break-word;
+}
+
+.audit-condition-text .field-name { color: var(--text-primary); }
+.audit-condition-text .operator { color: var(--amber); }
+.audit-condition-text .actual-value { color: var(--text-muted); font-style: italic; }
+
+.result-eval-time {
+  text-align: right;
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 16px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ===================================================================
+   Inspector View
+   =================================================================== */
+.inspector-header {
+  margin-bottom: 24px;
+}
+
+.inspector-policy-name {
+  font-family: var(--font-serif);
+  font-weight: 400;
+  font-size: 22px;
+  color: var(--text-primary);
+  margin-bottom: 6px;
+}
+
+.inspector-policy-desc {
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-bottom: 12px;
+}
+
+.inspector-meta {
+  display: flex;
+  gap: 16px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.inspector-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-bottom: 20px;
+  cursor: pointer;
+  background: none;
+  border: none;
+  font-family: var(--font-mono);
+  padding: 4px 0;
+  transition: color 150ms ease;
+}
+
+.inspector-back:hover {
+  color: var(--amber);
+}
+
+/* Rule accordion */
+.rule-accordion {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  margin-bottom: 8px;
+  overflow: hidden;
+}
+
+.rule-accordion-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 18px;
+  cursor: pointer;
+  background: var(--surface);
+  transition: background 100ms ease;
+  user-select: none;
+}
+
+.rule-accordion-header:hover {
+  background: var(--surface-elevated);
+}
+
+.rule-expand-icon {
+  font-size: 10px;
+  color: var(--text-muted);
+  transition: transform 200ms ease;
+  flex-shrink: 0;
+  width: 14px;
+  text-align: center;
+}
+
+.rule-accordion.expanded .rule-expand-icon {
+  transform: rotate(90deg);
+}
+
+.rule-priority {
+  font-variant-numeric: tabular-nums;
+  color: var(--amber);
+  font-weight: 600;
+  font-size: 14px;
+  min-width: 32px;
+  text-align: right;
+}
+
+.rule-name {
+  flex: 1;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.rule-action-badge {
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  padding: 2px 8px;
+  border-radius: 2px;
+  text-transform: uppercase;
+  flex-shrink: 0;
+}
+
+.badge-DENY { background: rgba(232, 64, 87, 0.15); color: var(--red); }
+.badge-ALLOW { background: rgba(62, 207, 113, 0.15); color: var(--green); }
+.badge-ESCALATE { background: rgba(232, 184, 74, 0.15); color: var(--yellow); }
+.badge-REQUIRE_ACTION { background: rgba(74, 196, 232, 0.15); color: var(--cyan); }
+.badge-WARN { background: rgba(232, 138, 62, 0.15); color: var(--orange); }
+
+.rule-tags {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.rule-tag {
+  font-size: 10px;
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 2px;
+  color: var(--text-muted);
+}
+
+.rule-accordion-body {
+  max-height: 0;
+  overflow: hidden;
+  transition: max-height 250ms ease;
+}
+
+.rule-accordion.expanded .rule-accordion-body {
+  max-height: 2000px;
+}
+
+.rule-accordion-content {
+  padding: 16px 18px 18px;
+  border-top: 1px solid var(--border);
+  background: var(--surface-elevated);
+}
+
+.rule-description {
+  font-size: 12px;
+  color: var(--text-secondary);
+  font-style: italic;
+  margin-bottom: 14px;
+}
+
+.rule-condition-group {
+  margin-bottom: 12px;
+}
+
+.rule-condition-logic {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+  font-weight: 500;
+}
+
+.rule-condition-line {
+  padding: 3px 0 3px 14px;
+  border-left: 2px solid var(--border-accent);
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-bottom: 2px;
+}
+
+.rule-condition-line .field-name { color: var(--text-primary); font-weight: 500; }
+.rule-condition-line .operator { color: var(--amber); }
+.rule-condition-line .value { color: var(--text-secondary); }
+
+.rule-actions-section {
+  margin-top: 14px;
+}
+
+.rule-action-detail {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 10px 14px;
+  margin-bottom: 6px;
+  font-size: 12px;
+}
+
+.rule-action-detail-row {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 2px;
+}
+
+.rule-action-detail-key {
+  color: var(--text-muted);
+  min-width: 80px;
+  flex-shrink: 0;
+}
+
+.rule-action-detail-value {
+  color: var(--text-secondary);
+  word-break: break-word;
+}
+
+/* ===================================================================
+   Utility
+   =================================================================== */
+.hidden { display: none !important; }
+
+.error-banner {
+  background: rgba(232, 64, 87, 0.1);
+  border: 1px solid rgba(232, 64, 87, 0.3);
+  border-radius: var(--radius);
+  padding: 12px 16px;
+  color: var(--red);
+  font-size: 12px;
+  margin-bottom: 16px;
+  animation: slideUp 200ms ease;
+}
+
+/* Scrollbar */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+::-webkit-scrollbar-track { background: var(--bg); }
+::-webkit-scrollbar-thumb { background: var(--border-accent); border-radius: 3px; }
+::-webkit-scrollbar-thumb:hover { background: var(--text-muted); }
+
+/* Responsive */
+@media (max-width: 768px) {
+  .app-header { padding: 16px 16px 0; }
+  .app-main { padding: 16px; }
+  .policy-grid { grid-template-columns: 1fr; }
+  .rule-tags { display: none; }
+  .eval-layout { grid-template-columns: 1fr; }
+}
+</style>
+</head>
+<body>
+
+<!-- ================================================================
+     Header + Navigation
+     ================================================================ -->
+<header class="app-header">
+  <div class="header-top">
+    <span class="header-dot" aria-hidden="true"></span>
+    <h1 class="header-title">POLICY ENGINE</h1>
+    <span class="header-status">cross-platform policy decision engine &middot; v1.0</span>
+  </div>
+  <nav aria-label="Main navigation">
+    <div class="nav-tabs" role="tablist">
+      <button class="nav-tab" role="tab" aria-selected="true" aria-controls="panel-dashboard" id="tab-dashboard" tabindex="0">Dashboard</button>
+      <button class="nav-tab" role="tab" aria-selected="false" aria-controls="panel-evaluate" id="tab-evaluate" tabindex="-1">Evaluate</button>
+      <button class="nav-tab" role="tab" aria-selected="false" aria-controls="panel-inspector" id="tab-inspector" tabindex="-1">Inspector</button>
+    </div>
+  </nav>
+</header>
+
+<!-- ================================================================
+     Dashboard View
+     ================================================================ -->
+<main class="app-main">
+  <div class="view-panel active" id="panel-dashboard" role="tabpanel" aria-labelledby="tab-dashboard">
+    <div class="policy-grid" id="policy-grid">
+      <!-- Populated by JS -->
+    </div>
+
+    <div class="quick-eval">
+      <h2 class="section-title">Quick Evaluate</h2>
+      <div class="quick-eval-row">
+        <select class="styled-select" id="quick-policy-select" aria-label="Select policy for quick evaluation">
+          <option value="">Select a policy...</option>
+        </select>
+        <button class="btn-evaluate" id="quick-eval-btn" disabled>RUN</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================================================================
+       Evaluate View
+       ================================================================ -->
+  <div class="view-panel" id="panel-evaluate" role="tabpanel" aria-labelledby="tab-evaluate">
+    <div class="eval-layout">
+      <div class="eval-left">
+        <div class="form-group">
+          <label class="form-label" for="eval-policy-select">Policy</label>
+          <select class="styled-select" id="eval-policy-select" aria-label="Select policy">
+            <option value="">Select a policy...</option>
+          </select>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">Match Mode</label>
+          <div class="mode-toggle" role="radiogroup" aria-label="Match mode">
+            <button class="mode-btn active" role="radio" aria-checked="true" data-mode="default">default</button>
+            <button class="mode-btn" role="radio" aria-checked="false" data-mode="first">first</button>
+            <button class="mode-btn" role="radio" aria-checked="false" data-mode="all">all</button>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="eval-json-editor">Input Facts (JSON)</label>
+          <div class="json-editor-wrap">
+            <div class="json-line-numbers" id="json-line-numbers" aria-hidden="true"></div>
+            <textarea class="json-editor" id="eval-json-editor" spellcheck="false" aria-label="JSON input facts editor"></textarea>
+          </div>
+        </div>
+
+        <div class="eval-controls">
+          <button class="btn-evaluate" id="eval-btn" disabled>EVALUATE</button>
+          <div class="loading-indicator" id="eval-loading">
+            <span class="loading-dot" aria-hidden="true"></span>
+            Evaluating...
+          </div>
+        </div>
+      </div>
+
+      <div class="eval-right">
+        <div id="eval-result-container">
+          <div class="result-empty">Select a policy and provide facts to evaluate</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================================================================
+       Inspector View
+       ================================================================ -->
+  <div class="view-panel" id="panel-inspector" role="tabpanel" aria-labelledby="tab-inspector">
+    <div id="inspector-content">
+      <div class="result-empty">Select a policy from the Dashboard to inspect its rules</div>
+    </div>
+  </div>
+</main>
+
+<footer class="app-footer">cross-platform policy decision engine</footer>
+
+<!-- ================================================================
+     Application Script
+     ================================================================ -->
+<script>
+(function() {
+  'use strict';
+
+  /* ==================================================================
+     State
+     ================================================================== */
+  var state = {
+    policies: [],
+    currentInspectorPolicy: null,
+    selectedEvalPolicy: '',
+    matchMode: 'default',
+    lastResult: null
+  };
+
+  var SAMPLE_FACTS = {
+    access_control: {
+      role: 'admin',
+      country: 'US',
+      mfa_verified: false,
+      authenticated: true,
+      http_method: 'POST',
+      anomaly_score: 0.1,
+      requests_per_minute: 50,
+      maintenance_mode: false,
+      ip_address: '10.0.0.1'
+    },
+    deployment_gate: {
+      environment: 'production',
+      test_coverage_pct: 85,
+      approval_count: 2,
+      day_of_week: 'Wednesday',
+      hour_of_day: 14,
+      all_checks_passed: true,
+      cve_count: 0,
+      security_scan_passed: true,
+      diff_lines_changed: 250,
+      changelog_updated: true,
+      rollback_plan_documented: true
+    },
+    expense_approval: {
+      amount: 2500,
+      budget_remaining: 10000,
+      is_duplicate: false,
+      receipt_attached: true,
+      category: 'software',
+      submitted_on_weekend: false
+    }
+  };
+
+  /* ==================================================================
+     DOM references
+     ================================================================== */
+  var tabs = document.querySelectorAll('.nav-tab');
+  var panels = document.querySelectorAll('.view-panel');
+  var policyGrid = document.getElementById('policy-grid');
+  var quickPolicySelect = document.getElementById('quick-policy-select');
+  var quickEvalBtn = document.getElementById('quick-eval-btn');
+  var evalPolicySelect = document.getElementById('eval-policy-select');
+  var evalJsonEditor = document.getElementById('eval-json-editor');
+  var jsonLineNumbers = document.getElementById('json-line-numbers');
+  var evalBtn = document.getElementById('eval-btn');
+  var evalLoading = document.getElementById('eval-loading');
+  var evalResultContainer = document.getElementById('eval-result-container');
+  var inspectorContent = document.getElementById('inspector-content');
+  var modeButtons = document.querySelectorAll('.mode-btn');
+
+  /* ==================================================================
+     Tab Navigation
+     ================================================================== */
+  function switchTab(tabId) {
+    tabs.forEach(function(t) {
+      var isSelected = t.id === tabId;
+      t.setAttribute('aria-selected', isSelected ? 'true' : 'false');
+      t.setAttribute('tabindex', isSelected ? '0' : '-1');
+    });
+    panels.forEach(function(p) {
+      p.classList.remove('active');
+    });
+    var targetPanel = document.getElementById(tabId.replace('tab-', 'panel-'));
+    if (targetPanel) {
+      targetPanel.classList.add('active');
+    }
+  }
+
+  tabs.forEach(function(tab) {
+    tab.addEventListener('click', function() {
+      switchTab(tab.id);
+    });
+    tab.addEventListener('keydown', function(e) {
+      var tabArr = Array.from(tabs);
+      var idx = tabArr.indexOf(tab);
+      var newIdx = idx;
+      if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+        e.preventDefault();
+        newIdx = (idx + 1) % tabArr.length;
+      } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        newIdx = (idx - 1 + tabArr.length) % tabArr.length;
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        newIdx = 0;
+      } else if (e.key === 'End') {
+        e.preventDefault();
+        newIdx = tabArr.length - 1;
+      }
+      if (newIdx !== idx) {
+        switchTab(tabArr[newIdx].id);
+        tabArr[newIdx].focus();
+      }
+    });
+  });
+
+  /* ==================================================================
+     API helpers
+     ================================================================== */
+  function apiGet(url) {
+    return fetch(url).then(function(r) {
+      if (!r.ok) {
+        return r.json().then(function(body) {
+          throw new Error(body.error || 'Request failed with status ' + r.status);
+        }).catch(function(parseErr) {
+          if (parseErr.message && !parseErr.message.startsWith('Request failed')) {
+            throw parseErr;
+          }
+          throw new Error('Request failed with status ' + r.status);
+        });
+      }
+      return r.json();
+    });
+  }
+
+  function apiPost(url, body) {
+    return fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body)
+    }).then(function(r) {
+      if (!r.ok) {
+        return r.json().then(function(errBody) {
+          throw new Error(errBody.error || 'Request failed with status ' + r.status);
+        }).catch(function(parseErr) {
+          if (parseErr.message && !parseErr.message.startsWith('Request failed')) {
+            throw parseErr;
+          }
+          throw new Error('Request failed with status ' + r.status);
+        });
+      }
+      return r.json();
+    });
+  }
+
+  /* ==================================================================
+     Utility
+     ================================================================== */
+  function escapeHtml(str) {
+    var div = document.createElement('div');
+    div.appendChild(document.createTextNode(str));
+    return div.innerHTML;
+  }
+
+  function formatValue(val) {
+    if (val === null || val === undefined) return 'null';
+    if (Array.isArray(val)) {
+      if (val.length <= 6) {
+        return '[' + val.map(function(v) { return escapeHtml(String(v)); }).join(', ') + ']';
+      }
+      var shown = val.slice(0, 5).map(function(v) { return escapeHtml(String(v)); }).join(', ');
+      return '[' + shown + ', ... +' + (val.length - 5) + ' more]';
+    }
+    if (typeof val === 'object') return escapeHtml(JSON.stringify(val));
+    return escapeHtml(String(val));
+  }
+
+  function getActionColor(type) {
+    var colors = {
+      DENY: 'var(--red)',
+      ALLOW: 'var(--green)',
+      ESCALATE: 'var(--yellow)',
+      REQUIRE_ACTION: 'var(--cyan)',
+      WARN: 'var(--orange)'
+    };
+    return colors[type] || 'var(--text-secondary)';
+  }
+
+  function getPrimaryActionType(actions) {
+    if (!actions || actions.length === 0) return 'NO_ACTION';
+    return actions[0].type || 'UNKNOWN';
+  }
+
+  function policyFileToKey(fileOrName) {
+    return fileOrName.replace(/\.yaml$/, '').replace(/\.yml$/, '');
+  }
+
+  /* ==================================================================
+     Line Numbers
+     ================================================================== */
+  function updateLineNumbers() {
+    var text = evalJsonEditor.value;
+    var lines = text.split('\n');
+    var count = lines.length;
+    var html = '';
+    for (var i = 1; i <= count; i++) {
+      html += '<span>' + i + '</span>';
+    }
+    jsonLineNumbers.innerHTML = html;
+  }
+
+  evalJsonEditor.addEventListener('input', updateLineNumbers);
+  evalJsonEditor.addEventListener('scroll', function() {
+    jsonLineNumbers.style.transform = 'translateY(-' + evalJsonEditor.scrollTop + 'px)';
+  });
+
+  /* Tab key inserts spaces in the JSON editor */
+  evalJsonEditor.addEventListener('keydown', function(e) {
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      var start = this.selectionStart;
+      var end = this.selectionEnd;
+      var value = this.value;
+      this.value = value.substring(0, start) + '  ' + value.substring(end);
+      this.selectionStart = this.selectionEnd = start + 2;
+      updateLineNumbers();
+    }
+  });
+
+  /* ==================================================================
+     Load Policies
+     ================================================================== */
+  function loadPolicies() {
+    apiGet('/api/policies').then(function(policies) {
+      state.policies = policies;
+      renderDashboard(policies);
+      populateSelects(policies);
+    }).catch(function(err) {
+      policyGrid.innerHTML = '<div class="error-banner">Failed to load policies: ' + escapeHtml(err.message) + '</div>';
+    });
+  }
+
+  /* ==================================================================
+     Dashboard Rendering
+     ================================================================== */
+  function renderDashboard(policies) {
+    if (policies.length === 0) {
+      policyGrid.innerHTML = '<div class="result-empty">No policies found in the policies directory</div>';
+      return;
+    }
+
+    var html = '';
+    policies.forEach(function(p) {
+      html += '<div class="policy-card" data-policy="' + escapeHtml(policyFileToKey(p.file)) + '" role="button" tabindex="0" aria-label="Inspect policy: ' + escapeHtml(p.name) + '">';
+      html += '<div class="policy-card-name">' + escapeHtml(p.name) + '</div>';
+      html += '<div class="policy-card-meta">';
+      html += '<span class="pill">' + escapeHtml(p.match_mode) + '</span>';
+      html += '<span class="pill pill-amber">' + p.rule_count + ' rule' + (p.rule_count !== 1 ? 's' : '') + '</span>';
+      html += '</div>';
+      html += '<div class="policy-card-desc">' + escapeHtml(p.description) + '</div>';
+      html += '</div>';
+    });
+
+    policyGrid.innerHTML = html;
+
+    document.querySelectorAll('.policy-card').forEach(function(card) {
+      function openInspector() {
+        var policyKey = card.getAttribute('data-policy');
+        loadInspector(policyKey);
+        switchTab('tab-inspector');
+      }
+      card.addEventListener('click', openInspector);
+      card.addEventListener('keydown', function(e) {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          openInspector();
+        }
+      });
+    });
+  }
+
+  /* ==================================================================
+     Populate Selects
+     ================================================================== */
+  function populateSelects(policies) {
+    var optionsHtml = '<option value="">Select a policy...</option>';
+    policies.forEach(function(p) {
+      var key = policyFileToKey(p.file);
+      optionsHtml += '<option value="' + escapeHtml(key) + '">' + escapeHtml(p.name) + '</option>';
+    });
+
+    quickPolicySelect.innerHTML = optionsHtml;
+    evalPolicySelect.innerHTML = optionsHtml;
+  }
+
+  /* ==================================================================
+     Quick Evaluate (Dashboard)
+     ================================================================== */
+  quickPolicySelect.addEventListener('change', function() {
+    quickEvalBtn.disabled = !this.value;
+  });
+
+  quickEvalBtn.addEventListener('click', function() {
+    var key = quickPolicySelect.value;
+    if (!key) return;
+
+    /* Switch to evaluate tab with policy pre-selected */
+    evalPolicySelect.value = key;
+    evalPolicySelect.dispatchEvent(new Event('change'));
+    switchTab('tab-evaluate');
+  });
+
+  /* ==================================================================
+     Evaluate View Logic
+     ================================================================== */
+  evalPolicySelect.addEventListener('change', function() {
+    var key = this.value;
+    state.selectedEvalPolicy = key;
+    evalBtn.disabled = !key;
+
+    if (key && SAMPLE_FACTS[key]) {
+      evalJsonEditor.value = JSON.stringify(SAMPLE_FACTS[key], null, 2);
+    } else if (key) {
+      evalJsonEditor.value = '{\n  \n}';
+    } else {
+      evalJsonEditor.value = '';
+    }
+    updateLineNumbers();
+
+    /* Reset mode to default */
+    state.matchMode = 'default';
+    modeButtons.forEach(function(btn) {
+      var isDefault = btn.getAttribute('data-mode') === 'default';
+      btn.classList.toggle('active', isDefault);
+      btn.setAttribute('aria-checked', isDefault ? 'true' : 'false');
+    });
+  });
+
+  /* Mode toggle */
+  modeButtons.forEach(function(btn) {
+    btn.addEventListener('click', function() {
+      modeButtons.forEach(function(b) {
+        b.classList.remove('active');
+        b.setAttribute('aria-checked', 'false');
+      });
+      btn.classList.add('active');
+      btn.setAttribute('aria-checked', 'true');
+      state.matchMode = btn.getAttribute('data-mode');
+    });
+  });
+
+  /* Evaluate button */
+  evalBtn.addEventListener('click', runEvaluation);
+
+  /* Keyboard shortcut: Ctrl+Enter to evaluate */
+  evalJsonEditor.addEventListener('keydown', function(e) {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      e.preventDefault();
+      if (!evalBtn.disabled) runEvaluation();
+    }
+  });
+
+  function runEvaluation() {
+    var policyKey = state.selectedEvalPolicy;
+    if (!policyKey) return;
+
+    var jsonText = evalJsonEditor.value.trim();
+    var facts;
+    try {
+      facts = JSON.parse(jsonText);
+    } catch (parseErr) {
+      evalResultContainer.innerHTML = '<div class="error-banner">Invalid JSON: ' + escapeHtml(parseErr.message) + '</div>';
+      return;
+    }
+
+    if (typeof facts !== 'object' || facts === null || Array.isArray(facts)) {
+      evalResultContainer.innerHTML = '<div class="error-banner">Facts must be a JSON object (not an array or primitive)</div>';
+      return;
+    }
+
+    evalBtn.disabled = true;
+    evalLoading.classList.add('visible');
+    evalResultContainer.innerHTML = '<div class="result-empty">Evaluating...</div>';
+
+    var body = { policy: policyKey, facts: facts };
+    if (state.matchMode !== 'default') {
+      body.mode = state.matchMode;
+    }
+
+    apiPost('/api/evaluate', body).then(function(result) {
+      state.lastResult = result;
+      renderResult(result);
+      evalBtn.classList.add('has-result');
+    }).catch(function(err) {
+      evalResultContainer.innerHTML = '<div class="error-banner">Evaluation failed: ' + escapeHtml(err.message) + '</div>';
+      evalBtn.classList.remove('has-result');
+    }).finally(function() {
+      evalBtn.disabled = false;
+      evalLoading.classList.remove('visible');
+    });
+  }
+
+  /* ==================================================================
+     Render Evaluation Result
+     ================================================================== */
+  function renderResult(result) {
+    var primaryType = getPrimaryActionType(result.final_actions);
+    var color = getActionColor(primaryType);
+    var matchedNames = [];
+    if (result.matched_rules && result.matched_rules.length > 0) {
+      result.matched_rules.forEach(function(r) {
+        matchedNames.push(r.name || r.rule_name || r.id);
+      });
+    }
+
+    var html = '';
+
+    /* Header */
+    if (result.final_actions && result.final_actions.length > 0) {
+      html += '<div class="result-header">';
+      html += '<span class="result-dot" style="background:' + color + ';box-shadow:0 0 8px ' + color + '40" aria-hidden="true"></span>';
+      html += '<span class="result-action-type" style="color:' + color + '">' + escapeHtml(primaryType) + '</span>';
+      html += '</div>';
+      html += '<div class="result-meta">';
+      if (matchedNames.length > 0) {
+        html += escapeHtml(matchedNames.join(', '));
+        if (result.matched_rules && result.matched_rules.length > 0) {
+          var priorities = result.matched_rules.map(function(r) { return r.priority; });
+          html += ' &middot; priority ' + priorities.join(', ');
+        }
+      }
+      html += '</div>';
+    } else {
+      html += '<div class="result-header">';
+      html += '<span class="result-dot" style="background:var(--text-muted)" aria-hidden="true"></span>';
+      html += '<span class="result-action-type" style="color:var(--text-muted)">NO MATCH</span>';
+      html += '</div>';
+      html += '<div class="result-meta">No rules matched the provided facts</div>';
+    }
+
+    /* Actions table */
+    if (result.final_actions && result.final_actions.length > 0) {
+      html += '<div class="result-section-title">Actions</div>';
+      html += '<table class="actions-table"><thead><tr><th>Type</th><th>Code</th><th>Reason</th></tr></thead><tbody>';
+      result.final_actions.forEach(function(action) {
+        var actionColor = getActionColor(action.type);
+        html += '<tr>';
+        html += '<td><span class="action-type-badge" style="color:' + actionColor + '">' + escapeHtml(action.type || '') + '</span></td>';
+        html += '<td>' + escapeHtml(action.code || '') + '</td>';
+        html += '<td>' + escapeHtml(action.reason || '') + '</td>';
+        html += '</tr>';
+      });
+      html += '</tbody></table>';
+    }
+
+    /* Audit trail */
+    if (result.rule_results && result.rule_results.length > 0) {
+      html += '<div class="result-section-title">Audit Trail</div>';
+      html += '<div class="audit-trail">';
+
+      result.rule_results.forEach(function(rr, idx) {
+        var isMatched = rr.matched;
+        html += '<div class="audit-rule" data-audit-idx="' + idx + '">';
+        html += '<div class="audit-rule-header" role="button" tabindex="0" aria-expanded="false" aria-label="' + escapeHtml(rr.rule_name || rr.rule_id) + ', ' + (isMatched ? 'matched' : 'skipped') + '">';
+        html += '<span class="audit-expand-icon" aria-hidden="true">&#9654;</span>';
+        html += '<span class="audit-rule-priority">' + rr.priority + '</span>';
+        html += '<span class="audit-rule-name">' + escapeHtml(rr.rule_name || rr.rule_id) + '</span>';
+        html += '<span class="audit-rule-status ' + (isMatched ? 'status-matched' : 'status-skipped') + '">' + (isMatched ? 'MATCHED' : 'SKIPPED') + '</span>';
+        html += '</div>';
+
+        /* Expandable body */
+        html += '<div class="audit-rule-body"><div class="audit-rule-content">';
+
+        if (rr.group_results && rr.group_results.length > 0) {
+          rr.group_results.forEach(function(gr) {
+            html += '<div class="audit-group">';
+            html += '<div class="audit-group-logic">' + escapeHtml(gr.logic) + ' group &middot; ' + (gr.passed ? '<span style="color:var(--green)">passed</span>' : '<span style="color:var(--red)">failed</span>') + '</div>';
+
+            if (gr.condition_results) {
+              gr.condition_results.forEach(function(cr) {
+                var iconClass = cr.error ? 'error' : (cr.passed ? 'pass' : 'fail');
+                var icon = cr.error ? '!' : (cr.passed ? '\u2713' : '\u2717');
+
+                html += '<div class="audit-condition">';
+                html += '<span class="audit-condition-icon ' + iconClass + '">' + icon + '</span>';
+                html += '<span class="audit-condition-text">';
+                html += '<span class="field-name">' + escapeHtml(cr.field) + '</span>';
+                html += ' <span class="operator">' + escapeHtml(cr.operator) + '</span> ';
+                html += formatValue(cr.expected);
+                html += ' <span class="actual-value">(actual: ' + formatValue(cr.actual) + ')</span>';
+                if (cr.error) {
+                  html += ' <span style="color:var(--amber)">[' + escapeHtml(cr.error) + ']</span>';
+                }
+                html += '</span></div>';
+              });
+            }
+
+            html += '</div>';
+          });
+        }
+
+        if (rr.evaluation_time_ms !== undefined) {
+          html += '<div style="font-size:11px;color:var(--text-muted);margin-top:8px;font-variant-numeric:tabular-nums;">' + rr.evaluation_time_ms.toFixed(3) + ' ms</div>';
+        }
+
+        html += '</div></div>';
+        html += '</div>';
+      });
+
+      html += '</div>';
+    }
+
+    /* Evaluation time */
+    if (result.evaluation_time_ms !== undefined) {
+      html += '<div class="result-eval-time">' + result.evaluation_time_ms.toFixed(3) + ' ms total</div>';
+    }
+
+    evalResultContainer.innerHTML = html;
+
+    /* Bind audit trail expand/collapse */
+    evalResultContainer.querySelectorAll('.audit-rule-header').forEach(function(header) {
+      function toggleAuditRule() {
+        var rule = header.closest('.audit-rule');
+        var isExpanded = rule.classList.contains('expanded');
+        rule.classList.toggle('expanded');
+        header.setAttribute('aria-expanded', !isExpanded ? 'true' : 'false');
+      }
+      header.addEventListener('click', toggleAuditRule);
+      header.addEventListener('keydown', function(e) {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          toggleAuditRule();
+        }
+      });
+    });
+
+    /* Auto-expand matched rules */
+    evalResultContainer.querySelectorAll('.audit-rule').forEach(function(rule) {
+      var statusEl = rule.querySelector('.audit-rule-status');
+      if (statusEl && statusEl.classList.contains('status-matched')) {
+        rule.classList.add('expanded');
+        var header = rule.querySelector('.audit-rule-header');
+        if (header) header.setAttribute('aria-expanded', 'true');
+      }
+    });
+  }
+
+  /* ==================================================================
+     Inspector View
+     ================================================================== */
+  function loadInspector(policyKey) {
+    state.currentInspectorPolicy = policyKey;
+    inspectorContent.innerHTML = '<div class="result-empty">Loading policy...</div>';
+
+    apiGet('/api/policies/' + encodeURIComponent(policyKey)).then(function(policy) {
+      renderInspector(policy);
+    }).catch(function(err) {
+      inspectorContent.innerHTML = '<div class="error-banner">Failed to load policy: ' + escapeHtml(err.message) + '</div>';
+    });
+  }
+
+  function renderInspector(policy) {
+    var html = '';
+
+    html += '<button class="inspector-back" id="inspector-back-btn" aria-label="Back to dashboard">&larr; Back to Dashboard</button>';
+    html += '<div class="inspector-header">';
+    html += '<div class="inspector-policy-name">' + escapeHtml(policy.name) + '</div>';
+    html += '<div class="inspector-policy-desc">' + escapeHtml(policy.description) + '</div>';
+    html += '<div class="inspector-meta">';
+    html += '<span>Match mode: <span style="color:var(--amber)">' + escapeHtml(policy.match_mode) + '</span></span>';
+    html += '<span>Rules: <span style="color:var(--amber)">' + policy.rule_count + '</span></span>';
+    html += '</div>';
+    html += '</div>';
+
+    if (policy.rules && policy.rules.length > 0) {
+      policy.rules.forEach(function(rule, idx) {
+        var primaryAction = getPrimaryActionType(rule.actions);
+        var badgeClass = 'badge-' + primaryAction;
+
+        html += '<div class="rule-accordion" data-rule-idx="' + idx + '">';
+        html += '<div class="rule-accordion-header" role="button" tabindex="0" aria-expanded="false" aria-label="Rule: ' + escapeHtml(rule.name) + '">';
+        html += '<span class="rule-expand-icon" aria-hidden="true">&#9654;</span>';
+        html += '<span class="rule-priority">' + rule.priority + '</span>';
+        html += '<span class="rule-name">' + escapeHtml(rule.name) + '</span>';
+        html += '<span class="rule-action-badge ' + badgeClass + '">' + escapeHtml(primaryAction) + '</span>';
+
+        if (rule.tags && rule.tags.length > 0) {
+          html += '<span class="rule-tags">';
+          rule.tags.forEach(function(tag) {
+            html += '<span class="rule-tag">' + escapeHtml(tag) + '</span>';
+          });
+          html += '</span>';
+        }
+
+        html += '</div>';
+
+        /* Body */
+        html += '<div class="rule-accordion-body"><div class="rule-accordion-content">';
+
+        if (rule.description) {
+          html += '<div class="rule-description">' + escapeHtml(rule.description) + '</div>';
+        }
+
+        /* Condition groups */
+        if (rule.condition_groups && rule.condition_groups.length > 0) {
+          html += '<div class="result-section-title">Conditions</div>';
+          rule.condition_groups.forEach(function(group, gIdx) {
+            html += '<div class="rule-condition-group">';
+            html += '<div class="rule-condition-logic">' + escapeHtml(group.logic) + ' group';
+            if (rule.condition_groups.length > 1) {
+              html += ' ' + (gIdx + 1);
+            }
+            html += '</div>';
+
+            group.conditions.forEach(function(cond) {
+              html += '<div class="rule-condition-line">';
+              html += '<span class="field-name">' + escapeHtml(cond.field) + '</span>';
+              html += ' <span class="operator">' + escapeHtml(cond.operator) + '</span> ';
+              html += '<span class="value">' + formatValue(cond.value) + '</span>';
+              html += '</div>';
+            });
+
+            html += '</div>';
+          });
+        }
+
+        /* Actions */
+        if (rule.actions && rule.actions.length > 0) {
+          html += '<div class="rule-actions-section">';
+          html += '<div class="result-section-title">Actions</div>';
+
+          rule.actions.forEach(function(action) {
+            html += '<div class="rule-action-detail">';
+            var keys = Object.keys(action);
+            keys.forEach(function(key) {
+              var val = action[key];
+              html += '<div class="rule-action-detail-row">';
+              html += '<span class="rule-action-detail-key">' + escapeHtml(key) + '</span>';
+              html += '<span class="rule-action-detail-value">';
+              if (key === 'type') {
+                var ac = getActionColor(val);
+                html += '<span style="color:' + ac + ';font-weight:500">' + escapeHtml(String(val)) + '</span>';
+              } else {
+                html += escapeHtml(String(val));
+              }
+              html += '</span></div>';
+            });
+            html += '</div>';
+          });
+
+          html += '</div>';
+        }
+
+        html += '</div></div>';
+        html += '</div>';
+      });
+    }
+
+    inspectorContent.innerHTML = html;
+
+    /* Back button */
+    var backBtn = document.getElementById('inspector-back-btn');
+    if (backBtn) {
+      backBtn.addEventListener('click', function() {
+        switchTab('tab-dashboard');
+      });
+    }
+
+    /* Bind accordion expand/collapse */
+    inspectorContent.querySelectorAll('.rule-accordion-header').forEach(function(header) {
+      function toggleRule() {
+        var accordion = header.closest('.rule-accordion');
+        var isExpanded = accordion.classList.contains('expanded');
+        accordion.classList.toggle('expanded');
+        header.setAttribute('aria-expanded', !isExpanded ? 'true' : 'false');
+      }
+      header.addEventListener('click', toggleRule);
+      header.addEventListener('keydown', function(e) {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          toggleRule();
+        }
+      });
+    });
+  }
+
+  /* ==================================================================
+     Initialize
+     ================================================================== */
+  updateLineNumbers();
+  loadPolicies();
+
+})();
+</script>
+</body>
+</html>

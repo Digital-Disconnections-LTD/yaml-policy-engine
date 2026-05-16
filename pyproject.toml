@@ -1,0 +1,41 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "yaml-policy-engine"
+version = "1.0.0"
+description = "A YAML-driven policy decision table engine with rich CLI"
+readme = "README.md"
+license = {text = "MIT"}
+authors = [
+    {name = "Digital Disconnections"}
+]
+requires-python = ">=3.9"
+dependencies = [
+    "PyYAML>=6.0",
+    "rich>=13.0",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Libraries",
+    "Topic :: System :: Systems Administration",
+    "Intended Audience :: Developers",
+]
+
+[project.scripts]
+policy-engine = "policy_engine.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["policy_engine*"]
+
+[tool.setuptools.package-data]
+policy_engine = ["policies/*.yaml"]
